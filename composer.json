@@ -14,7 +14,7 @@
 		"wp-coding-standards/wpcs": "^3.1",
 		"phpcompatibility/phpcompatibility-wp": "*",
 		"yoast/phpunit-polyfills": "^2.0",
-		"phpunit/phpunit": "^9.6"
+		"phpunit/phpunit": "9.6.39"
 	},
 	"require": {
 		"php": ">=7.4"

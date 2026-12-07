@@ -47,7 +47,9 @@ class ControlTest extends WP_UnitTestCase {
 
 		foreach ( $property_names as $property_name ) {
 			$property = new ReflectionProperty( Meta::class, $property_name );
-			$property->setAccessible( true );
+			if ( PHP_VERSION_ID < 80100 ) {
+				$property->setAccessible( true );
+			}
 			$property->setValue( null, null );
 		}
 	}
