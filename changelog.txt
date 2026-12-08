@@ -1,5 +1,11 @@
 *** Changelog ***
 
+= 13.0.2 =
+* WordPress 7.2 compatible.
+* PHP 8.6 compatible.
+* Requires WordPress 7.2 or higher.
+* Fixed an issue that prevented forms from loading when using plain permalinks.
+
 = 13.0.1 =
 * Updated build tools and dependencies, including sass-basis.
 
