@@ -3,16 +3,24 @@ import { useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 
 export default function () {
+	const [ popoverAnchor, setPopoverAnchor ] = useState( null );
 	const [ isVisible, setIsVisible ] = useState( false );
 
 	return (
-		<Button
-			icon="editor-help"
-			label={ __( 'Help', 'snow-monkey-forms' ) }
-			onClick={ () => setIsVisible( ! isVisible ) }
-		>
+		<>
+			<Button
+				ref={ setPopoverAnchor }
+				icon="editor-help"
+				label={ __( 'Help', 'snow-monkey-forms' ) }
+				aria-expanded={ isVisible }
+				onClick={ () => setIsVisible( ( visible ) => ! visible ) }
+			/>
 			{ isVisible && (
-				<Popover className="smf-help-popover" placement="top">
+				<Popover
+					anchor={ popoverAnchor }
+					className="smf-help-popover"
+					placement="top"
+				>
 					<ul style={ { margin: 0, padding: '13px' } }>
 						<li>
 							{ __(
@@ -37,6 +45,6 @@ export default function () {
 					</ul>
 				</Popover>
 			) }
-		</Button>
+		</>
 	);
 }
