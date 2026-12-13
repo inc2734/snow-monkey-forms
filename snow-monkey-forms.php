@@ -66,6 +66,7 @@ class Bootstrap {
 		add_action( 'init', array( $this, '_register_blocks' ) );
 		add_action( 'init', array( $this, '_register_post_type' ) );
 		add_action( 'init', array( $this, '_register_meta' ) );
+		add_filter( 'rest_snow-monkey-forms_item_schema', array( $this, '_restrict_rest_form_meta' ) );
 		add_action( 'wp_enqueue_scripts', array( $this, '_enqueue_assets' ) );
 		add_action( 'enqueue_block_assets', array( $this, '_enqueue_block_assets' ) );
 		add_filter( 'block_categories_all', array( $this, '_block_categories' ) );
@@ -431,13 +432,14 @@ class Bootstrap {
 		register_post_type(
 			'snow-monkey-forms',
 			array(
-				'label'         => __( 'Snow Monkey Forms', 'snow-monkey-forms' ),
-				'public'        => false,
-				'show_ui'       => true,
-				'show_in_rest'  => true,
-				'supports'      => array( 'title', 'editor', 'custom-fields' ),
-				'template_lock' => 'insert',
-				'template'      => array(
+				'label'                 => __( 'Snow Monkey Forms', 'snow-monkey-forms' ),
+				'public'                => false,
+				'show_ui'               => true,
+				'show_in_rest'          => true,
+				'rest_controller_class' => Rest\FormPostsController::class,
+				'supports'              => array( 'title', 'editor', 'custom-fields' ),
+				'template_lock'         => 'insert',
+				'template'              => array(
 					array(
 						'snow-monkey-forms/form--input',
 						array(
@@ -523,6 +525,20 @@ class Bootstrap {
 				),
 			)
 		);
+	}
+
+	/**
+	 * Limit form settings to REST responses for users who can edit the form.
+	 *
+	 * @param array $schema REST item schema.
+	 * @return array
+	 */
+	public function _restrict_rest_form_meta( $schema ) {
+		if ( isset( $schema['properties']['meta'] ) ) {
+			$schema['properties']['meta']['context'] = array( 'edit' );
+		}
+
+		return $schema;
 	}
 
 	/**
@@ -742,26 +758,6 @@ class Bootstrap {
 		register_post_meta(
 			'snow-monkey-forms',
 			'send_button_label',
-			array(
-				'show_in_rest' => true,
-				'single'       => true,
-				'type'         => 'string',
-			)
-		);
-
-		register_post_meta(
-			'snow-monkey-forms',
-			'recaptcha_site_key',
-			array(
-				'show_in_rest' => true,
-				'single'       => true,
-				'type'         => 'string',
-			)
-		);
-
-		register_post_meta(
-			'snow-monkey-forms',
-			'recaptcha_secret_key',
 			array(
 				'show_in_rest' => true,
 				'single'       => true,
