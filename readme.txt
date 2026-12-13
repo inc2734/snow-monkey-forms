@@ -2,7 +2,7 @@
 Contributors: inc2734, mimitips, imawc, sonic, rocketmartue, hiroshisato
 Donate link: https://www.amazon.co.jp/registry/wishlist/39ANKRNSTNW40
 Tags: gutenberg, block, blocks, editor, gutenberg blocks, page builder, form, forms, mail, email, contact
-Stable tag: 13.0.2
+Stable tag: 13.0.3
 Requires at least: 7.2
 Tested up to: 7.2
 Requires PHP: 7.4

@@ -1,5 +1,8 @@
 *** Changelog ***
 
+= 13.0.3 =
+* Improved form security.
+
 = 13.0.2 =
 * WordPress 7.2 compatible.
 * PHP 8.6 compatible.
