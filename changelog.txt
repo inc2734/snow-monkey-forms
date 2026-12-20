@@ -1,5 +1,9 @@
 *** Changelog ***
 
+= 13.0.4 =
+* Fixed an issue that prevented automatic deletion of expired temporary uploads, including files from forms that were never submitted.
+* Fixed an issue that left temporary uploads on the server after the plugin was uninstalled.
+
 = 13.0.3 =
 * Improved form security.
 
