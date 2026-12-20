@@ -15,6 +15,34 @@ use Snow_Monkey\Plugin\Forms\App\Helper;
 
 class Directory {
 
+	private const CLEANUP_LIMIT      = 256;
+	private const CLEANUP_TIME_LIMIT = 2.0;
+	private const CLEANUP_MAX_DEPTH  = 16;
+	private const CLEANUP_THROTTLE   = 'snow_monkey_forms_cleanup_throttle';
+
+	/**
+	 * Return the upload base directory without creating it.
+	 *
+	 * @return string|false
+	 */
+	private static function _get_base_dir() {
+		$upload_dir = wp_get_upload_dir();
+		$basedir    = $upload_dir['basedir'] ?? null;
+		if ( ! empty( $upload_dir['error'] ) || ! is_string( $basedir ) || '' === $basedir || false !== strpos( $basedir, "\0" ) ) {
+			return false;
+		}
+
+		// Only local, absolute paths support the filesystem checks used below.
+		$absolute = '/' === DIRECTORY_SEPARATOR
+			? '/' === $basedir[0]
+			: path_is_absolute( str_replace( '/', '\\', $basedir ) );
+		if ( ! $absolute ) {
+			return false;
+		}
+
+		return path_join( $basedir, 'smf-uploads' );
+	}
+
 	/**
 	 * Return the path to the directory where the files are saved.
 	 *
@@ -22,17 +50,215 @@ class Directory {
 	 * @throws \RuntimeException When can't create upload base directory.
 	 */
 	public static function get() {
-		$upload_dir = wp_get_upload_dir();
-		$save_dir   = path_join( $upload_dir['basedir'], 'smf-uploads' );
+		$save_dir = static::_get_base_dir();
 
-		$is_created = wp_mkdir_p( $save_dir ) ? $save_dir : false;
-		$is_created = $is_created ? static::_create_htaccess( $save_dir ) : false;
-
-		if ( ! $is_created ) {
+		if ( ! $save_dir || ! wp_mkdir_p( $save_dir ) || ! static::_create_htaccess( $save_dir ) ) {
 			throw new \RuntimeException( '[Snow Monkey Forms] Can\'t create upload base directory.' );
 		}
 
 		return $save_dir;
+	}
+
+	/**
+	 * Remove expired uploads, including those from previous sessions.
+	 */
+	public static function cleanup_expired_files() {
+		static::_cleanup_upload_dir( false );
+	}
+
+	/**
+	 * Remove all uploads and the base directory on uninstall.
+	 *
+	 * @internal
+	 */
+	public static function remove_upload_dir() {
+		static::_cleanup_upload_dir( true );
+		delete_transient( self::CLEANUP_THROTTLE );
+	}
+
+	/**
+	 * Clean only the plugin's fixed directory, independently of the current form.
+	 *
+	 * @param boolean $force Remove the entire directory on uninstall.
+	 */
+	private static function _cleanup_upload_dir( $force ) {
+		$base_dir = static::_get_base_dir();
+		if ( ! $base_dir || is_link( $base_dir ) || ! is_dir( $base_dir ) ) {
+			return;
+		}
+
+		if ( ! $force && get_transient( self::CLEANUP_THROTTLE ) ) {
+			return;
+		}
+
+		// Only uninstall waits for a running batch. No lock file is created.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Opening a directory is platform dependent.
+		$lock = @fopen( $base_dir, 'r' );
+		if ( $lock && ! flock( $lock, LOCK_EX | ( $force ? 0 : LOCK_NB ), $would_block ) && $would_block ) {
+			fclose( $lock );
+			return;
+		}
+
+		$state = array(
+			'deleted'  => 0,
+			'paused'   => false,
+			'failures' => 0,
+			'force'    => $force,
+		);
+
+		try {
+			if ( ! $force ) {
+				$state['deadline'] = microtime( true ) + self::CLEANUP_TIME_LIMIT;
+				set_transient( self::CLEANUP_THROTTLE, 1, 30 );
+				$state['cutoff'] = time() - apply_filters( 'snow_monkey_forms/saved_files/survival_time', 60 * 15 );
+				static::_ensure_protection( $base_dir, $state );
+			}
+
+			static::_clean_children( $base_dir, 0, $state );
+			if ( $force ) {
+				static::_remove_empty_base_dir( $base_dir );
+			}
+		} catch ( \RuntimeException $e ) {
+			if ( is_dir( $base_dir ) ) {
+				++$state['failures'];
+			}
+		} finally {
+			// An upload may have arrived between the last check and rmdir().
+			if ( $force && ! is_link( $base_dir ) && is_dir( $base_dir ) ) {
+				$state['failures'] = max( 1, $state['failures'] );
+				static::_ensure_protection( $base_dir, $state );
+			}
+			if ( $lock ) {
+				fclose( $lock );
+			}
+			if ( $state['failures'] ) {
+				error_log( sprintf( '[Snow Monkey Forms] Upload %1$s: %2$d failed operations.', $force ? 'uninstall' : 'cleanup', $state['failures'] ) );
+			}
+		}
+	}
+
+	/**
+	 * Keep cleaning other entries even if access protection cannot be created.
+	 *
+	 * @param string $base_dir Upload base directory.
+	 * @param array  $state    Shared cleanup state.
+	 */
+	private static function _ensure_protection( $base_dir, &$state ) {
+		if ( ! is_link( path_join( $base_dir, '.htaccess' ) ) ) {
+			try {
+				static::_create_htaccess( $base_dir );
+			} catch ( \RuntimeException $e ) {
+				++$state['failures'];
+			}
+		}
+	}
+
+	/**
+	 * Visit children before removing their parent.
+	 *
+	 * @param string $dir   Current directory.
+	 * @param int    $depth Directory depth relative to the upload base.
+	 * @param array  $state Shared cleanup budget and failures.
+	 * @return boolean Whether this pass removed any immediate children.
+	 */
+	private static function _clean_children( $dir, $depth, &$state ) {
+		$removed = false;
+
+		foreach ( new FilesystemIterator( $dir ) as $entry ) {
+			if ( ! $state['force'] && microtime( true ) >= $state['deadline'] ) {
+				$state['paused'] = true;
+				break;
+			}
+
+			try {
+				$deleted = static::_clean_entry( $entry, $depth, $state );
+			} catch ( \RuntimeException $e ) {
+				$path = $entry->getPathname();
+				clearstatcache( true, $path );
+				$deleted = false;
+				if ( file_exists( $path ) || is_link( $path ) ) {
+					++$state['failures'];
+				}
+			}
+
+			// Count successful removals across all levels, including empty directories.
+			if ( $deleted ) {
+				$removed = true;
+				++$state['deleted'];
+				// Stop before unwinding the recursion can remove more parents.
+				if ( ! $state['force'] && ( self::CLEANUP_LIMIT === $state['deleted'] || microtime( true ) >= $state['deadline'] ) ) {
+					$state['paused'] = true;
+				}
+			}
+
+			if ( $state['paused'] ) {
+				break;
+			}
+		}
+
+		return $removed;
+	}
+
+	/**
+	 * Clean an entry found by the fixed-root traversal.
+	 *
+	 * @param SplFileInfo $entry Current entry.
+	 * @param int         $depth Depth of the containing directory.
+	 * @param array       $state Shared cleanup state.
+	 * @return boolean Whether the entry was removed.
+	 */
+	private static function _clean_entry( SplFileInfo $entry, $depth, &$state ) {
+		$path = $entry->getPathname();
+		$link = $entry->isLink();
+		if ( ! $state['force'] && $link ) {
+			return false;
+		}
+
+		$removed = false;
+		if ( ! $link && $entry->isDir() ) {
+			// Do not spend every batch descending the same unexpected subtree.
+			if ( $depth >= self::CLEANUP_MAX_DEPTH ) {
+				++$state['failures'];
+				return false;
+			}
+			$removed = static::_clean_children( $path, $depth + 1, $state );
+			if ( $state['paused'] || ! static::is_empty( $path ) ) {
+				return false;
+			}
+		} elseif ( 0 === $depth && '.htaccess' === $entry->getFilename() ) {
+			// Only uninstall may remove the root .htaccess, after all uploads are gone.
+			return false;
+		}
+
+		// Removing a child refreshes the directory mtime. Spare new, untouched directories.
+		if ( ! $state['force'] && ! $removed && $entry->getMTime() >= $state['cutoff'] ) {
+			return false;
+		}
+
+		return static::_remove_entry( $entry );
+	}
+
+	/**
+	 * Keep access controls until no uploads remain. Remove .htaccess last.
+	 *
+	 * @param string $base_dir Upload base directory.
+	 */
+	private static function _remove_empty_base_dir( $base_dir ) {
+		$htaccess = null;
+		foreach ( new FilesystemIterator( $base_dir ) as $entry ) {
+			if ( '.htaccess' !== $entry->getFilename() || ( ! $entry->isLink() && $entry->isDir() ) ) {
+				return;
+			}
+			$htaccess = $entry;
+		}
+
+		if ( $htaccess ) {
+			static::_remove_entry( $htaccess );
+		}
+
+		if ( static::is_empty( $base_dir ) ) {
+			static::_remove_entry( new SplFileInfo( $base_dir ) );
+		}
 	}
 
 	/**
@@ -237,16 +463,33 @@ class Directory {
 			return false;
 		}
 
-		$fileinfo = new SplFileInfo( $file );
+		return static::_remove_entry( new SplFileInfo( $file ) );
+	}
 
-		if ( $fileinfo->isFile() && is_writable( $file ) ) {
-			if ( ! unlink( $file ) ) {
-				throw new \RuntimeException( sprintf( '[Snow Monkey Forms] Can\'t remove file: %1$s.', esc_html( $file ) ) );
+	/**
+	 * Remove an entry after its scope has been verified by the caller.
+	 *
+	 * @param SplFileInfo $fileinfo File or directory to remove.
+	 * @return boolean
+	 * @throws \RuntimeException If removal fails.
+	 */
+	private static function _remove_entry( SplFileInfo $fileinfo ) {
+		$file = $fileinfo->getPathname();
+
+		// The parent directory controls unlink permissions. Report actual failures once.
+		$is_dir = ! $fileinfo->isLink() && $fileinfo->isDir();
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Handle races and failures below without logging paths.
+		$result = $is_dir ? @rmdir( $file ) : @unlink( $file );
+		if ( ! $result ) {
+			clearstatcache( true, $file );
+			if ( ! file_exists( $file ) && ! is_link( $file ) ) {
+				return false;
 			}
-		} elseif ( $fileinfo->isDir() && is_writable( $file ) ) {
-			if ( ! rmdir( $file ) ) {
+
+			if ( $is_dir ) {
 				throw new \RuntimeException( sprintf( '[Snow Monkey Forms] Can\'t remove directory: %1$s.', esc_html( $file ) ) );
 			}
+			throw new \RuntimeException( sprintf( '[Snow Monkey Forms] Can\'t remove file: %1$s.', esc_html( $file ) ) );
 		}
 
 		return true;
@@ -392,8 +635,12 @@ class Directory {
 			return true;
 		}
 
-		$handle = fopen( $htaccess, 'w' );
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Another request may have created the file.
+		$handle = @fopen( $htaccess, 'x' );
 		if ( ! $handle ) {
+			if ( is_file( $htaccess ) ) {
+				return true;
+			}
 			throw new \RuntimeException( '[Snow Monkey Forms] .htaccess can\'t create.' );
 		}
 
