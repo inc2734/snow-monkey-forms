@@ -82,7 +82,7 @@ class Csrf {
 	public static function saved_token() {
 		$token_in_cookie = filter_input( INPUT_COOKIE, static::KEY );
 
-		return $token_in_cookie
+		return Helper::is_valid_token_format( $token_in_cookie )
 			? $token_in_cookie
 			: static::$token;
 	}

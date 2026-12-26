@@ -6,6 +6,7 @@
  */
 
 use Snow_Monkey\Plugin\Forms\App\DataStore;
+use Snow_Monkey\Plugin\Forms\App\Helper;
 use Snow_Monkey\Plugin\Forms\App\Model\Csrf;
 use Snow_Monkey\Plugin\Forms\App\Model\Directory;
 use Snow_Monkey\Plugin\Forms\App\Model\Dispatcher;
@@ -94,10 +95,12 @@ foreach ( $response->controls as $name => $_controls ) {
 
 	<div class="smf-action">
 		<?php
-		// For ServerSideRender.
-		$request_uri = wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		if ( $request_uri && false !== strpos( $request_uri, 'block-renderer/snow-monkey-forms/snow-monkey-form' ) ) {
-			echo $response->action; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		// Only include the action controls in the block editor preview.
+		if (
+			wp_is_serving_rest_request()
+			&& '/wp/v2/block-renderer/snow-monkey-forms/snow-monkey-form' === untrailingslashit( $GLOBALS['wp']->query_vars['rest_route'] ?? '' )
+		) {
+			echo Helper::escape_shortcode_brackets( $response->action ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		}
 		?>
 	</div>

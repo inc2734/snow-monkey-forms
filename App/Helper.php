@@ -168,6 +168,16 @@ class Helper {
 	}
 
 	/**
+	 * Prevent shortcode processing while preserving brackets in the rendered HTML.
+	 *
+	 * @param string $html Rendered HTML.
+	 * @return string
+	 */
+	public static function escape_shortcode_brackets( $html ) {
+		return str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $html );
+	}
+
+	/**
 	 * Return true when token format is valid.
 	 *
 	 * @param mixed $token Token value.
@@ -183,6 +193,6 @@ class Helper {
 			return false;
 		}
 
-		return (bool) preg_match( '|^[a-z0-9]+$|', $token );
+		return (bool) preg_match( '|^[a-z0-9]+\z|', $token );
 	}
 }

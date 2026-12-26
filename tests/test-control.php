@@ -1,5 +1,6 @@
 <?php
 use Snow_Monkey\Plugin\Forms\App\DataStore;
+use Snow_Monkey\Plugin\Forms\App\Helper;
 use Snow_Monkey\Plugin\Forms\App\Model\Dispatcher;
 use Snow_Monkey\Plugin\Forms\App\Model\Meta;
 use Snow_Monkey\Plugin\Forms\App\Model\Responser;
@@ -52,6 +53,38 @@ class ControlTest extends WP_UnitTestCase {
 			}
 			$property->setValue( null, null );
 		}
+	}
+
+	/**
+	 * @test
+	 */
+	public function preview_action_preserves_brackets_without_running_shortcodes() {
+		$html = '<input name="meta[token]"><button>[smf_test_label] &amp; Send</button>';
+		add_shortcode( 'smf_test_label', '__return_empty_string' );
+		try {
+			$escaped = Helper::escape_shortcode_brackets( $html );
+			$this->assertSame( '<input name="meta&#91;token&#93;"><button>&#91;smf_test_label&#93; &amp; Send</button>', $escaped );
+			$this->assertSame( $escaped, do_shortcode( $escaped ) );
+		} finally {
+			remove_shortcode( 'smf_test_label' );
+		}
+	}
+
+	/**
+	 * @test
+	 */
+	public function public_form_omits_preview_controls_even_with_a_block_renderer_url_in_the_query() {
+		$form_id     = $this->_create_form();
+		$request_uri = $_SERVER['REQUEST_URI'];
+		try {
+			$_SERVER['REQUEST_URI'] = '/contact/?ref=/wp/v2/block-renderer/snow-monkey-forms/snow-monkey-form';
+			$html = do_blocks( sprintf( '<!-- wp:snow-monkey-forms/snow-monkey-form {"formId":%d} /-->', $form_id ) );
+		} finally {
+			$_SERVER['REQUEST_URI'] = $request_uri;
+		}
+
+		$this->assertStringContainsString( 'id="snow-monkey-form-' . $form_id . '"', $html );
+		$this->assertStringNotContainsString( Meta::get_key() . '[token]', $html );
 	}
 
 	/**

@@ -1,4 +1,5 @@
 <?php
+use Snow_Monkey\Plugin\Forms\App\Helper;
 use Snow_Monkey\Plugin\Forms\App\Model\Csrf;
 
 class CsrfTest extends WP_UnitTestCase {
@@ -23,6 +24,16 @@ class CsrfTest extends WP_UnitTestCase {
 		}
 
 		parent::tear_down();
+	}
+
+	/**
+	 * @test
+	 */
+	public function token_format_requires_only_lowercase_letters_and_digits() {
+		$token = Csrf::generate_token();
+		$this->assertTrue( Helper::is_valid_token_format( $token ) );
+		$this->assertFalse( Helper::is_valid_token_format( '[invalid]' ) );
+		$this->assertFalse( Helper::is_valid_token_format( $token . "\n" ) );
 	}
 
 	/**
